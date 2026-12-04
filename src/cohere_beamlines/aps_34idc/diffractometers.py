@@ -20,5 +20,6 @@ class Diffractometer(NamedTuple):
     detectoraxes_mne = ('delta', 'gamma')
     detectordist_name = 'camdist'
     detectordist_mne = 'detdist'
-    energymot_name = 'en'
+    energymot_name = 'Energy'
+    energymot_mne = 'en'
 

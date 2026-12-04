@@ -1,0 +1,430 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from cohere_beamlines.common import instr as instr_module
+
+
+class _ConcreteInstrument(instr_module.Instrument):
+    """Concrete implementation for testing the abstract Instrument class."""
+
+    def datainfo4scans(self):
+        return ["scan-info"]
+
+    def parse_metadata(self, scan):
+        return self.metadata.copy()
+
+
+def _make_diff():
+    return SimpleNamespace(
+        sampleaxes=("y+", "z-", "y+"),
+        detectoraxes=("y+", "x-"),
+        incidentaxis=(0, 0, 1),
+        sampleaxes_mne=("th", "chi", "phi"),
+        detectoraxes_mne=("delta", "gamma"),
+        detectordist_mne="detdist",
+        energymot_name="en",
+    )
+
+
+def _valid_params(**overrides):
+    params = {
+        "detector": "test-detector",
+        "detdist": 0.5,
+        "scanmot": "th",
+        "energy": 12.0,
+        "th": 10.0,
+        "chi": 2.0,
+        "phi": 3.0,
+        "delta": 4.0,
+        "gamma": 5.0,
+        "scanmot_posns": np.array([10.0, 11.0, 12.0]),
+        "scan_step": 1.0,
+    }
+    params.update(overrides)
+    return params
+
+
+def _make_instrument(detector=None, metadata=None, conf_params=None):
+    if detector is None:
+        detector = SimpleNamespace(
+            pixelorientation=("x+", "y-"),
+            pixel=(55e-6, 55e-6),
+            get_beamzero=lambda: [128, 128],
+            get_realpixelpos=lambda pixel: pixel,
+            get_det_roi=lambda: [0, 256, 0, 256],
+        )
+
+    obj = _ConcreteInstrument(
+        det_obj=detector,
+        diff_obj=_make_diff(),
+        conf_params=conf_params or {"config_instr": {}},
+    )
+    obj.metadata = metadata or _valid_params()
+    return obj
+
+
+def test_aps_34idc_init_stores_objects_and_configuration():
+    detector = object()
+    diffractometer = object()
+    config = {"config_instr": {"detector": "test-detector"}}
+
+    instr = _ConcreteInstrument(detector, diffractometer, config)
+
+    assert instr.det_obj is detector
+    assert instr.diff_obj is diffractometer
+    assert instr.conf_params is config
+
+
+def test_aps_34idc_convert_units_returns_params_unchanged():
+    instr = _make_instrument()
+    params = {"value": 3.5}
+
+    result = instr.convert_units(params)
+
+    assert result is params
+    assert result == {"value": 3.5}
+
+
+def test_aps_34idc_get_scan_array_delegates_to_detector():
+    detector = SimpleNamespace(
+        get_scan_array=lambda scan_dir: ("array", scan_dir)
+    )
+    instr = _make_instrument(detector=detector)
+
+    assert instr.get_scan_array("/data/scan1") == ("array", "/data/scan1")
+
+
+def test_aps_34idc_check_params_accepts_complete_parameters():
+    instr = _make_instrument()
+
+    # scanmot_posns is not required when slices is None.
+    instr.check_params(_valid_params(), slices=None)
+
+
+@pytest.mark.parametrize(
+    ("missing_key", "message"),
+    [
+        ("detector", "detector name not parsed"),
+        ("detdist", "detdist not parsed"),
+        ("scanmot", "scanmot not parsed"),
+        ("energy", "energy not parsed"),
+        ("chi", "chi not parsed"),
+        ("phi", "phi not parsed"),
+        ("delta", "delta not parsed"),
+        ("gamma", "gamma not parsed"),
+    ],
+)
+def test_aps_34idc_check_params_rejects_missing_required_parameter(
+    missing_key, message, capsys
+):
+    instr = _make_instrument()
+    params = _valid_params()
+    del params[missing_key]
+
+    with pytest.raises(KeyError, match=message):
+        instr.check_params(params, slices=None)
+
+    assert message in capsys.readouterr().out
+
+
+def test_aps_34idc_check_params_warns_when_scan_positions_are_missing(
+    capsys,
+):
+    instr = _make_instrument()
+    params = _valid_params()
+    del params["scanmot_posns"]
+
+    instr.check_params(params, slices=None)
+
+    assert "scanmot_posns not parsed from metadata" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("energy", "expected_energy", "expected_factor"),
+    [
+        (12.4, 12400.0, 1000),
+        (12000.0, 12000.0, 1),
+        (1000.0, 1000.0, 1),
+        (0.5, 500.0, 1000),
+    ],
+)
+def test_aps_34idc_convert_energy_converts_to_ev(
+    energy, expected_energy, expected_factor
+):
+    instr = _make_instrument()
+    params = {"energy": energy}
+
+    result = instr.convert_energy(params)
+
+    assert result is params
+    assert result["energy"] == pytest.approx(expected_energy)
+    assert result["enfix"] == expected_factor
+
+
+@pytest.mark.parametrize("energy", [0, -1, -10.5])
+def test_aps_34idc_convert_energy_rejects_nonpositive_energy(energy):
+    instr = _make_instrument()
+
+    with pytest.raises(ValueError, match="energy must be positive"):
+        instr.convert_energy({"energy": energy})
+
+
+def test_aps_34idc_get_q2_builds_qconversion_and_returns_area(
+    monkeypatch,
+):
+    area_result = np.arange(3 * 2 * 2 * 2).reshape(3, 2, 2, 2)
+    calls = {}
+
+    class FakeQConversion:
+        def __init__(self, sampleaxes, detectoraxes, incidentaxis, en):
+            calls["constructor"] = {
+                "sampleaxes": sampleaxes,
+                "detectoraxes": detectoraxes,
+                "incidentaxis": incidentaxis,
+                "en": en,
+            }
+
+        def init_area(self, *args, **kwargs):
+            calls["init_area"] = (args, kwargs)
+
+        def area(self, *args, **kwargs):
+            calls["area"] = (args, kwargs)
+            return area_result
+
+    monkeypatch.setattr(
+        instr_module.xuexp, "QConversion", FakeQConversion
+    )
+
+    instr = _make_instrument()
+    roi = [2, 6, 3, 7]
+
+    q2, qc, params = instr.get_q2(
+        scan=1, slices=None, roi=roi
+    )
+
+    assert isinstance(qc, FakeQConversion)
+    np.testing.assert_array_equal(q2, area_result)
+    assert params["energy"] == pytest.approx(12000.0)
+    assert params["enfix"] == 1000
+
+    assert calls["constructor"]["en"] == pytest.approx(
+        np.array([12000.0])
+    )
+    assert calls["init_area"][0][:6] == (
+        "x+",
+        "y-",
+        128,
+        128,
+        0,
+        0,
+    )
+    assert calls["init_area"][1]["roi"] == roi
+    assert calls["init_area"][1]["distance"] == 0.5
+    assert calls["init_area"][1]["pwidth1"] == 55e-6
+    assert calls["init_area"][1]["pwidth2"] == 55e-6
+
+    area_args = calls["area"][0]
+    np.testing.assert_array_equal(area_args[0], [10.0, 11.0])
+    assert area_args[1:] == (2.0, 3.0, 4.0, 5.0)
+
+
+def test_aps_34idc_get_q2_uses_selected_scan_position(monkeypatch):
+    calls = {}
+
+    class FakeQConversion:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def init_area(self, *args, **kwargs):
+            pass
+
+        def area(self, *args, **kwargs):
+            calls["area_args"] = args
+            return np.zeros((3, 1, 2, 2))
+
+    monkeypatch.setattr(
+        instr_module.xuexp, "QConversion", FakeQConversion
+    )
+    instr = _make_instrument()
+
+    instr.get_q2(scan=1, slices=1, roi=[0, 2, 0, 2])
+
+    assert calls["area_args"][0] == 11.0
+
+
+def test_aps_34idc_get_q2_uses_all_scan_positions_for_all_slices(
+    monkeypatch,
+):
+    calls = {}
+
+    class FakeQConversion:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def init_area(self, *args, **kwargs):
+            pass
+
+        def area(self, *args, **kwargs):
+            calls["area_args"] = args
+            return np.zeros((3, 3, 2, 2))
+
+    monkeypatch.setattr(
+        instr_module.xuexp, "QConversion", FakeQConversion
+    )
+    instr = _make_instrument()
+
+    instr.get_q2(scan=1, slices="all", roi=[0, 2, 0, 2])
+
+    np.testing.assert_array_equal(
+        calls["area_args"][0], [10.0, 11.0, 12.0]
+    )
+
+
+def test_aps_34idc_get_q2_requires_scan_step_when_slices_are_none():
+    instr = _make_instrument(metadata=_valid_params())
+    del instr.metadata["scan_step"]
+
+    with pytest.raises(ValueError, match="missing scanmot or scan_step"):
+        instr.get_q2(scan=1, slices=None, roi=[0, 2, 0, 2])
+
+
+def test_aps_34idc_get_pixelQ_uses_real_pixel_and_transforms_q(
+    monkeypatch,
+):
+    calls = {}
+    q2 = np.ones((3, 2, 2, 1))
+    qc = SimpleNamespace(
+        transformSample2Lab=lambda q, *angles: (
+            calls.update(transform=(q, angles)) or np.array([1.0, 2.0, 3.0])
+        )
+    )
+    params = _valid_params()
+    params["scanmot_posns"] = np.array([10.0, 11.0, 12.0])
+
+    detector = SimpleNamespace(
+        get_realpixelpos=lambda pixel: [pixel[0] + 100, pixel[1] + 200]
+    )
+    instr = _make_instrument(detector=detector)
+    instr.get_q2 = lambda scan, slices, roi: (
+        q2,
+        qc,
+        params.copy(),
+    )
+
+    result = instr.get_pixelQ((4, 5, 1), scan=9)
+
+    np.testing.assert_array_equal(result, [10.0, 20.0, 30.0])
+    assert calls["transform"][1] == (11.0, 2.0, 3.0)
+
+
+def test_aps_34idc_get_pixelQ_builds_single_pixel_roi():
+    calls = {}
+    q2 = np.zeros((3, 1, 1, 1))
+    qc = SimpleNamespace(
+        transformSample2Lab=lambda q, *angles: np.zeros(3)
+    )
+    params = _valid_params()
+    detector = SimpleNamespace(
+        get_realpixelpos=lambda pixel: [pixel[0] + 10, pixel[1] + 20]
+    )
+    instr = _make_instrument(detector=detector)
+
+    def fake_get_q2(scan, slices, roi):
+        calls["args"] = (scan, slices, roi)
+        return q2, qc, params.copy()
+
+    instr.get_q2 = fake_get_q2
+
+    instr.get_pixelQ((2, 3, 0), scan=7)
+
+    assert calls["args"] == (7, 0, [12, 13, 23, 24])
+
+
+def test_aps_34idc_get_RSM_transforms_and_reorders_q_values():
+    q2 = np.arange(3 * 3 * 2 * 2, dtype=float).reshape(3, 3, 2, 2)
+    transform_calls = []
+
+    def transform(q, *angles):
+        transform_calls.append((q.copy(), angles))
+        return q + 1
+
+    qc = SimpleNamespace(transformSample2Lab=transform)
+    params = _valid_params()
+    params["scanmot_posns"] = np.array([10.0, 11.0, 12.0])
+
+    detector = SimpleNamespace(get_det_roi=lambda: [0, 2, 0, 2])
+    instr = _make_instrument(detector=detector)
+    instr.get_q2 = lambda scan, slices, roi: (q2, qc, params.copy())
+
+    result = instr.get_RSM(scan=4)
+
+    expected = (q2.transpose(1, 2, 3, 0) + 1) * 10.0
+    expected = expected.transpose(1, 2, 0, 3)
+
+    np.testing.assert_array_equal(result, expected)
+    assert len(transform_calls) == 1
+    assert transform_calls[0][1] == (11.0, 2.0, 3.0)
+
+
+def test_aps_34idc_get_geometry_xtal_returns_reciprocal_basis(monkeypatch):
+    q2 = np.zeros((3, 2, 2, 2), dtype=float)
+
+    # Values used by get_geometry to calculate A*, B*, and C*.
+    q2[:, 0, 1, 0] = [1.0, 2.0, 3.0]
+    q2[:, 0, 0, 1] = [4.0, 5.0, 6.0]
+    q2[:, 1, 0, 0] = [7.0, 8.0, 9.0]
+
+    detector = SimpleNamespace(
+        get_beamzero=lambda: [50, 60]
+    )
+    instr = _make_instrument(detector=detector)
+    instr.get_q2 = lambda scan, slices, roi, geo: (
+        q2,
+        None,
+        _valid_params(),
+    )
+
+    reciprocal, direct = instr.get_geometry(
+        max_ind=(10, 20, 1),
+        scan=3,
+        conf_params={"config_data": {"binning": [2, 3, 4]}},
+        xtal=True,
+    )
+
+    expected = np.column_stack(
+        (
+            np.array([1.0, 2.0, 3.0]) * 2 * 10,
+            np.array([4.0, 5.0, 6.0]) * 3 * 10,
+            np.array([7.0, 8.0, 9.0]) * 4 * 10,
+        )
+    )
+    np.testing.assert_array_equal(reciprocal, expected)
+    assert direct is None
+
+
+def test_aps_34idc_get_geometry_uses_beamzero_when_max_index_is_none():
+    q2 = np.zeros((3, 2, 2, 2), dtype=float)
+    detector = SimpleNamespace(
+        get_beamzero=lambda: [50, 60]
+    )
+    instr = _make_instrument(detector=detector)
+    calls = {}
+
+    def fake_get_q2(scan, slices, roi, geo):
+        calls["args"] = (scan, slices, roi, geo)
+        return q2, None, _valid_params()
+
+    instr.get_q2 = fake_get_q2
+
+    instr.get_geometry(
+        max_ind=None,
+        scan=5,
+        conf_params={},
+        xtal=True,
+    )
+
+    assert calls["args"] == (5, None, [49, 51, 59, 61], True)
+
+    # The get_geometry tests cover the reciprocal-basis (xtal=True) path. The non-crystal path also calculates lattice vectors, wavelength, and scattering vectors, so it is better tested separately with an explicit fake QConversion and known non-degenerate basis vectors.

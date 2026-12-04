@@ -20,3 +20,4 @@ class Diffractometer(NamedTuple):
     detectordist_name = '_distance'
     detectordist_mne = 'detdist'
     energymot_name = 'fmbenergy'
+    energymot_mne = 'fmbenergy'

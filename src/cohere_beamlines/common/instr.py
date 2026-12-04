@@ -62,9 +62,9 @@ class Instrument(ABC):
             msg = 'energy not parsed from metadata and not configured'
             print(msg)
             raise KeyError(msg)
-        if slices is None:
-            if 'scanmot_posns' not in params:
-                print('scanmot_posns not parsed from metadata, for geometry will use scanmot if configured')
+        # if slices is None:
+        #     if 'scanmot_posns' not in params:
+        #         print('scanmot_posns not parsed from metadata, for geometry will use scanmot if configured')
         for ax in self.diff_obj.sampleaxes_mne:
             if ax != params['scanmot']:
                 if ax not in params:
@@ -78,16 +78,18 @@ class Instrument(ABC):
                 raise KeyError(msg)
 
 
-    def convert_energy(self, params):
+    def convert_energy(self, params, energy_scan):
         energy = params['energy']
         if energy <= 0:
             raise ValueError('energy must be positive')
         enfix = 1
         if m.floor(m.log10(energy)) < 3:
             enfix = 1000
-        energy = energy * enfix  # x-ray energy in eV
-        params['energy'] = energy
-        params['enfix'] = enfix
+        params['energy'] = energy * enfix  # x-ray energy in eV
+        if 'scan_step' in params:
+            params['scan_step'] = params['scan_step'] * enfix
+        if 'scanmot_posns' in params:
+            params['scanmot_posns'] = params['scanmot_posns'] * enfix
         return params
 
 
@@ -113,19 +115,23 @@ class Instrument(ABC):
         self.check_params(params, slices)
         # converting units for each beamline in beamline function
         params = self.convert_units(params)
-        # converting energy is the same for all beamlines
-        params = self.convert_energy(params)
-        energy = params['energy']
-
         scanmot = params['scanmot'].strip()
+
+        # check if this is energy scan
+        energy_scan = False
         try:
-            if scanmot == params[self.diff_obj.energymot_name]:
-                raise ValueError('energy scan currently not supported')
-            #     scanen = np.array((energy, energy + params['scanmot_del'] * enfix))
-            else:
-                scanen = np.array((energy,))
+            if scanmot == params[self.diff_obj.energymot_mne]:
+                energy_scan = True
         except:
-            # It will raise exception if beamline does not have defined energymot_name
+            # It will raise exception if beamline does not have defined energymot_mne
+            pass
+
+        # converting energy is the same for all beamlines
+        params = self.convert_energy(params, energy_scan)
+        energy = params['energy']
+        if energy_scan:
+            scanen = np.array((energy, energy + params['scan_step']))
+        else:
             scanen = np.array((energy,))
 
         if slices is None:
@@ -248,7 +254,7 @@ class Instrument(ABC):
         xtal = kwargs.get('xtal', False)
         if xtal:
             Trecip_cryst = np.zeros(9)
-            Trecip_cryst.shape = (3, 3)
+            Trecip_cryst = np.reshape(Trecip_cryst, (3,3), copy=False)
             Trecip_cryst[:, 0] = Astar * 10
             Trecip_cryst[:, 1] = Bstar * 10
             Trecip_cryst[:, 2] = Cstar * 10
