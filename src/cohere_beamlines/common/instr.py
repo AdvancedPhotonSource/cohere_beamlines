@@ -121,7 +121,7 @@ class Instrument(ABC):
         # check if this is energy scan
         energy_scan = False
         try:
-            if scanmot == params[self.diff_obj.energymot_mne]:
+            if scanmot == self.diff_obj.energymot_mne:
                 energy_scan = True
         except:
             # It will raise exception if beamline does not have defined energymot_mne
