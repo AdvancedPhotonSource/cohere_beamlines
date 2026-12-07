@@ -86,10 +86,11 @@ class Instrument(ABC):
         if m.floor(m.log10(energy)) < 3:
             enfix = 1000
         params['energy'] = energy * enfix  # x-ray energy in eV
-        if 'scan_step' in params:
-            params['scan_step'] = params['scan_step'] * enfix
-        if 'scanmot_posns' in params:
-            params['scanmot_posns'] = params['scanmot_posns'] * enfix
+        if energy_scan:
+            if 'scan_step' in params:
+                params['scan_step'] = params['scan_step'] * enfix
+            if 'scanmot_posns' in params:
+                params['scanmot_posns'] = params['scanmot_posns'] * enfix
         return params
 
 
