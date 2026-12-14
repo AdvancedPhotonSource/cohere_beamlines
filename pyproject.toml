@@ -21,11 +21,13 @@ license-files = ["LICENSE"]
 dependencies = [
                 'pyqt6',
                 'xrayutilities',
-                'numpy>=2.0'
+                'numpy>=2.0',
+                'h5py'
                 ]
 
 [project.scripts]
 aps_34idc_setup = "cohere_beamlines.aps_34idc.experiment_setup:main"
+aps_34ide_setup = "cohere_beamlines.aps_34ide.experiment_setup:main"
 
 [tool.setuptools.packages.find]
     where = ["src"]

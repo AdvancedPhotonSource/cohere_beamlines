@@ -1,0 +1,54 @@
+data_dir = "__DATA_DIR__"
+                                            // mandatory
+                                            // Directory holding one folder per scan, named <sample>_<scan number>.
+                                            // Each folder holds one areaDetector NeXus file per frame:
+                                            // crys_001.h5, crys_002.h5, ... The scan number is the trailing
+                                            // integer of the folder name.
+
+darkfield_filename = "__DARKFIELD__"
+                                            // optional
+                                            // Extra bad-pixel mask: a beam-off frame of the full detector (.tif);
+                                            // pixels counting more than 1 are zeroed. Gap and bad pixels
+                                            // (value -1 in the frames) are masked without it.
+
+detector = "__DETECTOR__"
+                                            // detector class name defined in aps_34ide/detectors.py
+
+// Detector geometry: LaueGo detector calibration. It is NOT stored in the 34-ID-E .h5 files.
+// Update it when the detector is recalibrated or moved. The values below are the calibration from
+// the Sandberg 2026-12 beamtime analysis notes ("probably the correct P and R for the eiger").
+
+det_R = [0.0846661637, -0.979882, -2.97815313]
+                                            // rotation vector (unit axis times angle, radians)
+det_P = [-21.057, -28.164, 194.656]
+                                            // translation (mm), applied before the rotation;
+                                            // det_P[2] is the perpendicular sample-detector distance
+
+// Crystal, used by the postprocess module (python -m cohere_beamlines.aps_34ide.postprocess) to add the reflection
+// {hkl} and the grain size to visualization_results.xlsx. Change them for another material.
+
+lattice = "fcc"
+                                            // cubic lattice type: "fcc", "bcc", "sc" or "diamond"
+lattice_a = 4.0782
+                                            // lattice constant (Angstrom); 4.0782 is gold at room temperature
+grain_amp_threshold = 0.3
+                                            // the crystal is where the amplitude exceeds this fraction of its maximum
+                                            // (used for the grain size along its principal axes)
+
+// The following values are parsed from the .h5 files of each scan and shown in the GUI for information.
+// Do not set them: the geometry always uses the per-frame energies from the files and their median spacing,
+// th is not used, and a scanmot other than "monoE" stops the geometry with an error.
+
+//energy = 8.15
+                                            // incident energy (keV) of the first frame,
+                                            // from entry1/sample/incident_energy
+//scanmot = "monoE"
+                                            // scan motor; 34-ID-E scans are energy scans
+//scan_step = 0.01
+                                            // step between frames, keV for monoE (10 eV = 0.01)
+//th = 28.0
+                                            // sample rotation (degrees), from entry1/sample/Khozu/tilt;
+                                            // for information only, not used in the geometry
+//det_roi = [0, 1028, 0, 1062]
+                                            // detector area [x0, width, y0, height]; normally read per scan
+                                            // from entry1/detector/{startx, sizex, starty, sizey}
